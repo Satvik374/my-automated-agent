@@ -1,0 +1,21 @@
+{
+  "name": "always-on-ai-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Always-on AI agent that answers incoming Gmail (IMAP IDLE) and Discord (Gateway) messages instantly.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node scripts/smoke.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.27.0",
+    "dotenv": "^18.0.3",
+    "imapflow": "^2.0.5",
+    "mailparser": "^3.9.28",
+    "nodemailer": "^10.0.10"
+  }
+}

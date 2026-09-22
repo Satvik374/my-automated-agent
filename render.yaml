@@ -1,0 +1,49 @@
+# Render Blueprint - https://render.com/docs/blueprint-spec
+# Dashboard -> New -> Blueprint -> pick this repo. Secrets are set in the
+# dashboard (sync: false keeps them out of git).
+services:
+  - type: web
+    name: always-on-ai-agent
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    # Health checks hit /healthz, which always answers 200 while the process is
+    # alive (a wrong credential must never fail a deploy).
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+
+      # --- secrets: paste these in the dashboard ---------------------------
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+
+      # --- Gmail API sending (required on the free plan, see README) -------
+      - key: MAIL_SEND_MODE
+        value: gmail-api
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REFRESH_TOKEN
+        sync: false
+
+      # --- defaults, change freely ----------------------------------------
+      - key: AI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: AI_MODEL
+        value: gpt-4.1-mini
+      - key: EMAIL_AUTO_SEND
+        value: "true"
+      - key: EMAIL_FROM_NAME
+        value: AI Assistant
+      - key: LOG_LEVEL
+        value: info
