@@ -16,8 +16,9 @@ const {
   cleanReplyBody,
   replySubject,
   stripQuotedHistory,
+  resolveReplyRecipient,
 } = await import('../src/email.js');
-const { classifyMessage, stripBotMention, isDm, createRateLimiter } = await import('../src/discord.js');
+const { classifyMessage, stripBotMention, isDm, createRateLimiter, DISCORD_ALLOWED_MENTIONS } = await import('../src/discord.js');
 const { buildStatus } = await import('../src/health.js');
 const { buildRawMessage, resolveSendMode, sendModeWarning } = await import('../src/mailer.js');
 
@@ -130,6 +131,40 @@ await test('subject normalisation groups threads', () => {
   assert.equal(normalizeSubject('Report: quarterly numbers'), 'report: quarterly numbers');
 });
 
+console.log('\nreply recipient confinement');
+const withReplyTo = (address) => email({ replyTo: { value: [{ address }] } });
+await test('a differing Reply-To is ignored by default (no third-party spam relay)', () => {
+  const r = resolveReplyRecipient(withReplyTo('victim@example.com'), cfg);
+  assert.equal(r.to, 'friend@example.com');
+  assert.equal(r.honoredReplyTo, false);
+  assert.equal(r.reason, 'reply-to-not-enabled');
+});
+await test('Reply-To matching the sender is used as-is', () => {
+  const r = resolveReplyRecipient(withReplyTo('Friend@Example.com'), cfg);
+  assert.equal(r.to, 'friend@example.com');
+});
+await test('opted-in Reply-To is honoured for a normal address', () => {
+  const optIn = loadConfig({ ...baseEnv, EMAIL_HONOR_REPLY_TO: 'true' });
+  const r = resolveReplyRecipient(withReplyTo('Assistant@Example.com'), optIn);
+  assert.equal(r.to, 'assistant@example.com');
+  assert.equal(r.honoredReplyTo, true);
+});
+await test('opted-in Reply-To still cannot target self, ignored, no-reply or non-allowlisted addresses', () => {
+  const optIn = loadConfig({ ...baseEnv, EMAIL_HONOR_REPLY_TO: 'true', EMAIL_IGNORED_SENDERS: 'blocked@example.com' });
+  for (const target of ['owner@example.com', 'blocked@example.com', 'no-reply@shop.com', 'not an address', 'a@b.com, c@d.com']) {
+    const r = resolveReplyRecipient(withReplyTo(target), optIn);
+    assert.equal(r.to, 'friend@example.com', target);
+    assert.equal(r.honoredReplyTo, false, target);
+  }
+  const allowlisted = loadConfig({ ...baseEnv, EMAIL_HONOR_REPLY_TO: 'true', EMAIL_ALLOWED_SENDERS: 'friend@example.com' });
+  assert.equal(resolveReplyRecipient(withReplyTo('victim@example.com'), allowlisted).to, 'friend@example.com');
+});
+await test('multiple differing Reply-To addresses fail closed to the sender', () => {
+  const optIn = loadConfig({ ...baseEnv, EMAIL_HONOR_REPLY_TO: 'true' });
+  const parsed = email({ replyTo: { value: [{ address: 'a@example.com' }, { address: 'b@example.com' }] } });
+  assert.equal(resolveReplyRecipient(parsed, optIn).to, 'friend@example.com');
+});
+
 console.log('\ndiscord rules');
 const botId = '999';
 const dmMessage = (overrides = {}) => ({
@@ -177,6 +212,11 @@ await test('per-channel rate limiter stops bursts', () => {
   assert.equal(limit('c'), true);
   assert.equal(limit('c'), false);
   assert.equal(limit('other'), true);
+});
+
+await test('AI replies cannot ping @everyone, roles or users', () => {
+  assert.deepEqual(DISCORD_ALLOWED_MENTIONS.parse, []);
+  assert.equal(DISCORD_ALLOWED_MENTIONS.repliedUser, false);
 });
 
 console.log('\nevent queue (the zero-token trigger)');

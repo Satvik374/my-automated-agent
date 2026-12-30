@@ -106,6 +106,44 @@ export function classifyEmail(parsed, cfg, { now = Date.now() } = {}) {
   return { skip: false, from };
 }
 
+const PLAIN_ADDRESS = /^[^\s@<>,;:"\\\[\]()]+@[^\s@<>,;:"\\\[\]()]+\.[^\s@<>,;:"\\\[\]()]+$/;
+
+/**
+ * Decides where an email reply may be sent.
+ *
+ * `From` passed classifyEmail's allow/ignore checks; a `Reply-To` header is
+ * sender-controlled and passed none of them, so honouring a differing one by
+ * default would let any sender aim AI-generated mail at a third party
+ * (bypassing the allowlist, ignore list and no-reply guard). Fail closed:
+ * reply to From unless EMAIL_HONOR_REPLY_TO=true, and even then only to a
+ * single plain address that passes the same recipient checks.
+ */
+export function resolveReplyRecipient(parsed, cfg) {
+  const from = extractAddress(parsed);
+  const candidates = [
+    ...new Set(
+      (parsed?.replyTo?.value ?? [])
+        .map((entry) => String(entry?.address ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const differing = candidates.filter((address) => address !== from);
+  if (!differing.length) return { to: from, honoredReplyTo: false, reason: 'from' };
+  if (differing.length > 1) return { to: from, honoredReplyTo: false, reason: 'reply-to-ambiguous' };
+  if (!cfg.email.honorReplyTo) {
+    return { to: from, honoredReplyTo: false, reason: 'reply-to-not-enabled' };
+  }
+  const target = differing[0];
+  const rejected =
+    !PLAIN_ADDRESS.test(target) ||
+    target === cfg.email.user.toLowerCase() ||
+    cfg.email.ignoredSenders.includes(target) ||
+    SELF_LOCAL_PARTS.test(target) ||
+    (cfg.email.allowedSenders.length > 0 && !cfg.email.allowedSenders.includes(target));
+  if (rejected) return { to: from, honoredReplyTo: false, reason: 'reply-to-rejected' };
+  return { to: target, honoredReplyTo: true, reason: 'reply-to' };
+}
+
 export function replySubject(subject) {
   const base = String(subject ?? '').trim() || 'your message';
   return /^re\s*:/i.test(base) ? base : `Re: ${base}`;
@@ -180,7 +218,13 @@ export function startEmailWatcher({ config, logger, queue, llm, memory, store, s
 
   async function answerEmail({ parsed, message, backlog }) {
     const fromAddress = extractAddress(parsed);
-    const replyTo = parsed.replyTo?.value?.[0]?.address?.trim() || fromAddress;
+    const recipient = resolveReplyRecipient(parsed, config);
+    const replyTo = recipient.to;
+    if (!recipient.honoredReplyTo && recipient.reason.startsWith('reply-to')) {
+      logger.warn(`ignoring differing Reply-To (${recipient.reason}); replying to sender instead`, {
+        from: fromAddress,
+      });
+    }
     const subject = replySubject(parsed.subject);
     const threadKey = `${fromAddress}|${normalizeSubject(parsed.subject)}`;
 

@@ -57,6 +57,10 @@ export function loadConfig(env = process.env) {
 
       autoSend: bool(env.EMAIL_AUTO_SEND, true),
       reviewTo: str(env.EMAIL_REVIEW_TO),
+      // A sender-supplied Reply-To is untrusted: honouring one that differs
+      // from From lets anyone aim AI replies at a third party. Opt in only
+      // if your correspondents legitimately use a different reply address.
+      honorReplyTo: bool(env.EMAIL_HONOR_REPLY_TO, false),
 
       allowedSenders: list(env.EMAIL_ALLOWED_SENDERS).map((e) => e.toLowerCase()),
       ignoredSenders: list(env.EMAIL_IGNORED_SENDERS).map((e) => e.toLowerCase()),

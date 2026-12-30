@@ -34,6 +34,11 @@ IMAP — it costs **no tokens** and exists only in case IDLE drops.
 ## 2. What it will not do (loop protection)
 
 * Never replies to mail sent from your own address, or to its own Discord messages.
+* Replies go to the `From` address, ignoring a differing `Reply-To` header, so a
+  sender cannot aim AI-generated mail at a third party. Set
+  `EMAIL_HONOR_REPLY_TO=true` to honour a differing `Reply-To` that also passes
+  the allowlist / ignore-list / no-reply checks. Discord replies never ping
+  `@everyone`, roles or users, whatever the model outputs.
 * Ignores `Auto-Submitted`, `Precedence: bulk/list`, `List-Unsubscribe`, marketing headers.
 * Ignores `no-reply@`, `mailer-daemon`, `notifications@`, `alerts@` style addresses.
 * Rejects mail older than `EMAIL_MAX_AGE_MINUTES` (default 120) so a restart cannot
@@ -55,7 +60,7 @@ npm install
 cp .env.example .env      # Windows: copy .env.example .env
 # fill in the values, then:
 npm start                 # agent runs
-npm run check             # 40 offline tests: filters, queue, mail building
+npm run check             # 46 offline tests: filters, queue, mail building
 curl http://localhost:3000/healthz
 ```
 

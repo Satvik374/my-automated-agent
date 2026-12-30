@@ -12,6 +12,9 @@ import { ChannelType, Client, Events, GatewayIntentBits, Partials } from 'discor
 import { buildDiscordSystemPrompt } from './llm.js';
 import { chunk } from './util.js';
 
+/** AI text is untrusted (prompt injection): it must never ping @everyone, roles or users. */
+export const DISCORD_ALLOWED_MENTIONS = Object.freeze({ parse: [], repliedUser: false });
+
 export function stripBotMention(content, botUserId) {
   return String(content ?? '')
     .replace(new RegExp(`<@!?${botUserId}>`, 'g'), ' ')
@@ -101,9 +104,9 @@ export function startDiscordBot({ config, logger, queue, llm, memory, stats }) {
 
   const replyToChannel = async (message, text) => {
     const parts = chunk(text, config.discord.maxChars);
-    await message.reply({ content: parts[0], allowedMentions: { repliedUser: false } });
+    await message.reply({ content: parts[0], allowedMentions: DISCORD_ALLOWED_MENTIONS });
     for (const part of parts.slice(1)) {
-      await message.channel.send({ content: part, allowedMentions: { parse: [] } });
+      await message.channel.send({ content: part, allowedMentions: DISCORD_ALLOWED_MENTIONS });
     }
   };
 
