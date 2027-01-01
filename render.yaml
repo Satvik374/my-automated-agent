@@ -25,6 +25,11 @@ services:
         sync: false
       - key: AI_API_KEY
         sync: false
+      # Optional: unlocks detailed /healthz + /status JSON for
+      # `Authorization: Bearer <token>` requests. Unset = detail is
+      # loopback-only; remote callers get a minimal { status } body.
+      - key: STATUS_TOKEN
+        sync: false
 
       # --- Gmail API sending (required on the free plan, see README) -------
       - key: MAIL_SEND_MODE

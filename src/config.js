@@ -43,6 +43,13 @@ export function loadConfig(env = process.env) {
       port: int(env.PORT, 3000),
       host: str(env.HOST, '0.0.0.0'),
       path: '/healthz',
+      // Detailed status (bot tag, mailbox, model, token use, last errors) is
+      // operator-only. Set a long random STATUS_TOKEN and send it as
+      // `Authorization: Bearer <token>` (or X-Status-Token) to see it over
+      // the network; without one, detail is loopback-only and everyone else
+      // gets a minimal { status } body. Never put the token in a URL query
+      // string - it would land in proxy/monitor logs, so it is not accepted.
+      statusToken: str(env.STATUS_TOKEN),
     },
 
     email: {
@@ -152,6 +159,12 @@ export function validateConfig(cfg = config) {
     );
   }
   if (!cfg.ai.model) problems.push('AI_MODEL is missing.');
+
+  if (cfg.health?.statusToken && cfg.health.statusToken.length < 16) {
+    problems.push(
+      'STATUS_TOKEN is too short: use at least 16 characters (a long random value), or leave it unset for loopback-only detailed status.',
+    );
+  }
 
   return problems;
 }

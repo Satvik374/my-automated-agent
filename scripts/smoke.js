@@ -19,7 +19,7 @@ const {
   resolveReplyRecipient,
 } = await import('../src/email.js');
 const { classifyMessage, stripBotMention, isDm, createRateLimiter, DISCORD_ALLOWED_MENTIONS } = await import('../src/discord.js');
-const { buildStatus } = await import('../src/health.js');
+const { buildStatus, startHealthServer, publicStatus, canViewDetailedStatus } = await import('../src/health.js');
 const { buildRawMessage, resolveSendMode, sendModeWarning } = await import('../src/mailer.js');
 
 let passed = 0;
@@ -360,6 +360,87 @@ await test('status reports degraded when nothing is connected', () => {
     startedAt: Date.now(),
   });
   assert.equal(status.status, 'degraded');
+});
+
+
+console.log('\nhealth endpoint privacy');
+const detailedStatus = {
+  status: 'ok',
+  discord: { ready: true, tag: 'helper#1234', lastError: 'secret-ish detail' },
+  imap: { connected: true, mailbox: 'INBOX' },
+  ai: { model: 'gpt-test', tokensToday: 42 },
+};
+const withHealthServer = async (env, status, fn) => {
+  const server = startHealthServer({
+    config: loadConfig({ ...baseEnv, PORT: '0', HOST: '127.0.0.1', ...env }),
+    logger: { info() {}, error() {} },
+    getStatus: () => status,
+  });
+  await new Promise((resolve) => server.once('listening', resolve));
+  try {
+    await fn(`http://127.0.0.1:${server.address().port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+};
+await test('public status body carries no operator detail', () => {
+  assert.deepEqual(publicStatus(detailedStatus), { status: 'ok' });
+  assert.deepEqual(publicStatus({ status: 'anything-else' }), { status: 'degraded' });
+});
+await test('remote-style request without the token gets only the minimal body', async () => {
+  // A token is configured, so even this loopback test client must present it:
+  // unauthenticated, wrong-token and query-string-token requests all stay minimal.
+  const token = 'test-status-token-0123456789';
+  await withHealthServer({ STATUS_TOKEN: token }, detailedStatus, async (base) => {
+    for (const init of [{}, { headers: { authorization: 'Bearer wrong-token-value-000' } }]) {
+      const res = await fetch(`${base}/healthz`, init);
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { status: 'ok' });
+    }
+    const viaQuery = await fetch(`${base}/healthz?token=${token}`);
+    assert.deepEqual(await viaQuery.json(), { status: 'ok' }, 'query-string token must not unlock detail');
+    const root = await (await fetch(`${base}/`)).text();
+    assert.ok(!root.includes('helper#1234') && !root.includes(token));
+  });
+});
+await test('valid STATUS_TOKEN header unlocks the detailed status', async () => {
+  const token = 'test-status-token-0123456789';
+  await withHealthServer({ STATUS_TOKEN: token }, detailedStatus, async (base) => {
+    for (const headers of [{ authorization: `Bearer ${token}` }, { 'x-status-token': token }]) {
+      const res = await fetch(`${base}/status`, { headers });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.discord.tag, 'helper#1234');
+      assert.equal(body.ai.tokensToday, 42);
+    }
+  });
+});
+await test('without a token, detail is loopback-only and forwarded headers are ignored', async () => {
+  await withHealthServer({}, detailedStatus, async (base) => {
+    const local = await (await fetch(`${base}/healthz`)).json();
+    assert.equal(local.discord.tag, 'helper#1234', 'local curl keeps working');
+  });
+  const remote = { headers: { 'x-forwarded-for': '127.0.0.1' }, socket: { remoteAddress: '203.0.113.9' } };
+  assert.equal(canViewDetailedStatus(remote, loadConfig(baseEnv)), false);
+  const v4mapped = { headers: {}, socket: { remoteAddress: '::ffff:127.0.0.1' } };
+  assert.equal(canViewDetailedStatus(v4mapped, loadConfig(baseEnv)), true);
+});
+await test('strict /status code and method handling survive the privacy gate', async () => {
+  await withHealthServer({ STATUS_TOKEN: 'test-status-token-0123456789' }, { ...detailedStatus, status: 'degraded' }, async (base) => {
+    assert.equal((await fetch(`${base}/healthz`)).status, 200, 'healthz stays 200 for Render');
+    const strict = await fetch(`${base}/status`);
+    assert.equal(strict.status, 503);
+    assert.deepEqual(await strict.json(), { status: 'degraded' });
+    assert.equal((await fetch(`${base}/healthz`, { method: 'POST' })).status, 405);
+    const head = await fetch(`${base}/healthz`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+  });
+});
+await test('a too-short STATUS_TOKEN is a config error, a long one is fine', () => {
+  const short = validateConfig(loadConfig({ ...baseEnv, STATUS_TOKEN: 'short' }));
+  assert.ok(short.some((problem) => problem.includes('STATUS_TOKEN')));
+  assert.deepEqual(validateConfig(loadConfig({ ...baseEnv, STATUS_TOKEN: 'a-long-random-status-token' })), []);
 });
 
 console.log(`\n${passed} checks passed${process.exitCode ? ' (with failures)' : ''}\n`);

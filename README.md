@@ -60,7 +60,7 @@ npm install
 cp .env.example .env      # Windows: copy .env.example .env
 # fill in the values, then:
 npm start                 # agent runs
-npm run check             # 46 offline tests: filters, queue, mail building
+npm run check             # 52 offline tests: filters, queue, mail building, health privacy
 curl http://localhost:3000/healthz
 ```
 
@@ -113,8 +113,8 @@ fail. Two options:
 ### Keeping it awake
 
 A free web service spins down after **15 minutes without inbound traffic**. `/healthz`
-returns 200 with a full status JSON, so point any free uptime pinger (UptimeRobot,
-cron-job.org, Better Stack) at it **every 5–10 minutes**. Existing websocket traffic
+returns 200 with a minimal status JSON, so point any free uptime pinger (UptimeRobot,
+cron-job.org, Better Stack) at it **every 5–10 minutes** - no credentials needed. Existing websocket traffic
 (Discord's gateway heartbeat) also counts as inbound traffic, but do not rely on it alone.
 On paid instances no keep-alive is needed.
 
@@ -127,11 +127,20 @@ On paid instances no keep-alive is needed.
 * **`/` and `/healthz` always return 200** while the process is alive, so a mistyped
   credential never fails a deploy; `/status` is the strict endpoint (503 while Gmail or
   Discord is offline) for uptime monitors.
+* **Detailed status is operator-only.** Remote callers of `/healthz`/`/status` get a
+  minimal `{ "status": ... }` body - the bot tag, mailbox, model, token use and last
+  errors are not public. Set a long random `STATUS_TOKEN` (16+ characters) and send it
+  as `Authorization: Bearer <token>` to see the full JSON over the network; without a
+  token, detail is loopback-only (local `curl` still works). If you put the agent behind
+  a same-host reverse proxy, set `STATUS_TOKEN` - otherwise every proxied caller looks
+  local. Never put the token in a URL; query-string tokens are not accepted.
 * **Never commit `.env`.** `.gitignore` already excludes it.
 
 ## 6. Operating it
 
-`GET /healthz` (or `/status`) gives you everything at a glance:
+`GET /healthz` (or `/status`) gives you everything at a glance - locally, or remotely
+with your `STATUS_TOKEN` header (`curl -H "Authorization: Bearer $STATUS_TOKEN" ...`).
+Unauthenticated remote callers only see `{ "status": "ok" }`:
 
 ```json
 {
